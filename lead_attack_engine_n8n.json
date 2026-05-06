@@ -1,0 +1,165 @@
+{
+  "name": "Lead Attack Engine",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-attack",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-0001-0001-0001-000000000001",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "lead-attack-engine"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "f1", "name": "lead_id",           "value": "={{ $json.id ?? $now.toMillis().toString() }}",          "type": "string" },
+            { "id": "f2", "name": "nome",               "value": "={{ $json.nome ?? 'Proprietário' }}",                    "type": "string" },
+            { "id": "f3", "name": "regiao",             "value": "={{ ($json.regiao ?? '').toLowerCase().trim() }}",        "type": "string" },
+            { "id": "f4", "name": "tipo_imovel",        "value": "={{ ($json.tipo ?? 'outro').toLowerCase().trim() }}",     "type": "string" },
+            { "id": "f5", "name": "preco_pedido",       "value": "={{ parseFloat($json.preco) || 0 }}",                    "type": "number" },
+            { "id": "f6", "name": "preco_mercado",      "value": "={{ parseFloat($json.preco_mercado) || 0 }}",             "type": "number" },
+            { "id": "f7", "name": "dias_no_ar",         "value": "={{ parseInt($json.dias_no_ar) || 999 }}",               "type": "number" },
+            { "id": "f8", "name": "respondeu_antes",    "value": "={{ $json.respondeu_antes === true }}",                  "type": "boolean" },
+            { "id": "f9", "name": "received_at",        "value": "={{ $now.toISO() }}",                                    "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-0002-0002-0002-000000000002",
+      "name": "Normalize Lead",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// ─────────────────────────────────────────────────────────────\n//  LEAD ATTACK ENGINE — Score Calculator\n// ─────────────────────────────────────────────────────────────\nconst lead = $input.first().json;\n\n// PESOS (ajuste conforme seu mercado)\nconst PESOS = {\n  localizacao: 0.30,\n  preco:       0.25,\n  recencia:    0.20,\n  resposta:    0.15,\n  tipo_imovel: 0.10,\n};\n\n// 1. LOCALIZAÇÃO\nconst REGIOES_PREMIUM    = ['jardins','itaim','moema','leblon','ipanema','barra','higienopolis','vila nova conceicao'];\nconst REGIOES_VALORIZED  = ['pinheiros','vila madalena','brooklin','botafogo','lourdes','savassi','funcionarios'];\nconst REGIOES_BAIXA      = ['zona leste','periferia','suburbio','itaquera','guaianazes','sao mateus'];\n\nfunction scoreLocalizacao(regiao) {\n  const r = (regiao || '').toLowerCase();\n  if (REGIOES_PREMIUM.some(z => r.includes(z)))   return 100;\n  if (REGIOES_VALORIZED.some(z => r.includes(z))) return 70;\n  if (REGIOES_BAIXA.some(z => r.includes(z)))     return 20;\n  return 50;\n}\n\n// 2. PREÇO vs MERCADO\nfunction scorePreco(pedido, mercado) {\n  if (!mercado || mercado === 0) return 50;\n  const ratio = pedido / mercado;\n  if (ratio <= 0.80) return 100;\n  if (ratio <= 0.90) return 85;\n  if (ratio <= 0.95) return 70;\n  if (ratio <= 1.00) return 55;\n  if (ratio <= 1.10) return 35;\n  return 15;\n}\n\n// 3. RECÊNCIA\nfunction scoreRecencia(dias) {\n  if (dias <=  1) return 100;\n  if (dias <=  3) return 90;\n  if (dias <=  7) return 75;\n  if (dias <= 14) return 55;\n  if (dias <= 30) return 35;\n  return 10;\n}\n\n// 4. HISTÓRICO DE RESPOSTA\nfunction scoreResposta(respondeu) {\n  return respondeu === true ? 100 : 30;\n}\n\n// 5. TIPO DE IMÓVEL\nconst TIPO_SCORE = {\n  'apartamento': 90,\n  'casa':        80,\n  'cobertura':   95,\n  'comercial':   60,\n  'terreno':     40,\n  'outro':       30,\n};\nfunction scoreTipo(tipo) {\n  return TIPO_SCORE[(tipo || 'outro').toLowerCase()] ?? 30;\n}\n\n// CÁLCULO FINAL\nconst scores = {\n  localizacao: scoreLocalizacao(lead.regiao),\n  preco:       scorePreco(lead.preco_pedido, lead.preco_mercado),\n  recencia:    scoreRecencia(lead.dias_no_ar),\n  resposta:    scoreResposta(lead.respondeu_antes),\n  tipo_imovel: scoreTipo(lead.tipo_imovel),\n};\n\nconst score = Math.round(\n  scores.localizacao * PESOS.localizacao +\n  scores.preco       * PESOS.preco       +\n  scores.recencia    * PESOS.recencia    +\n  scores.resposta    * PESOS.resposta    +\n  scores.tipo_imovel * PESOS.tipo_imovel\n);\n\nfunction classificar(s) {\n  if (s >= 71) return 'ATACAR AGORA';\n  if (s >= 41) return 'NUTRIR';\n  return 'IGNORAR';\n}\n\nreturn [{\n  ...lead,\n  score,\n  scores_detalhados: scores,\n  classificacao: classificar(score),\n}];"
+      },
+      "id": "a1b2c3d4-0003-0003-0003-000000000003",
+      "name": "Calculate Score",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "p1",
+              "name": "ai_prompt",
+              "value": "=Analise este lead imobiliário e retorne APENAS um JSON com os campos: justificativa, acao_recomendada, mensagem_whatsapp.\n\nDADOS DO LEAD:\n- Nome: {{ $json.nome }}\n- Região: {{ $json.regiao }}\n- Tipo de imóvel: {{ $json.tipo_imovel }}\n- Preço pedido: R$ {{ $json.preco_pedido }}\n- Preço de mercado: R$ {{ $json.preco_mercado }}\n- Dias no ar: {{ $json.dias_no_ar }}\n- Respondeu antes: {{ $json.respondeu_antes ? 'Sim' : 'Não' }}\n\nSCORE: {{ $json.score }}/100\nCLASSIFICAÇÃO: {{ $json.classificacao }}\n\nRETORNE EXATAMENTE:\n{\n  \"justificativa\": \"2 a 3 frases explicando o score e classificação\",\n  \"acao_recomendada\": \"instrução concreta e específica para o corretor agir agora\",\n  \"mensagem_whatsapp\": \"mensagem pronta para envio — use o nome do proprietário, mencione o imóvel/região, seja humano e direto, máximo 3 frases + CTA, sem frases genéricas, sem exagerar em emojis\"\n}\n\nRetorne APENAS o JSON. Sem markdown, sem explicação extra.",
+              "type": "string"
+            },
+            {
+              "id": "p2",
+              "name": "lead_snapshot",
+              "value": "={{ JSON.stringify($json) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a1b2c3d4-0004-0004-0004-000000000004",
+      "name": "Build AI Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "model": { "__rl": true, "value": "gpt-4o", "mode": "list", "cachedResultName": "gpt-4o" },
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "Você é um especialista em qualificação de leads imobiliários. Analise os dados do lead e retorne APENAS um JSON válido — sem markdown, sem texto fora do JSON. Campos obrigatórios: justificativa (string), acao_recomendada (string), mensagem_whatsapp (string). A mensagem deve parecer humana, usar o nome do proprietário, mencionar o imóvel ou região, ser direta e focada em conversão."
+            },
+            {
+              "role": "user",
+              "content": "={{ $json.ai_prompt }}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 600
+        }
+      },
+      "id": "a1b2c3d4-0005-0005-0005-000000000005",
+      "name": "GPT-4o Analysis",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [1120, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai_cred",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.first().json;\n\n// Pega o texto retornado pela OpenAI\nconst rawText = input.message?.content ?? input.choices?.[0]?.message?.content ?? '';\n\nlet parsed;\ntry {\n  const clean = rawText\n    .replace(/```json/gi, '')\n    .replace(/```/g, '')\n    .trim();\n  parsed = JSON.parse(clean);\n} catch (e) {\n  // Fallback: não quebra o fluxo\n  parsed = {\n    justificativa: 'Análise indisponível — revisar manualmente.',\n    acao_recomendada: 'Revisar o lead e entrar em contato manualmente.',\n    mensagem_whatsapp: 'Olá! Vi seu imóvel e gostaria de conversar. Podemos falar?'\n  };\n}\n\n// Reconstrói o lead_snapshot\nlet lead = {};\ntry { lead = JSON.parse(input.lead_snapshot ?? '{}'); } catch(e) {}\n\nreturn [{\n  version: '1.0',\n  lead_id:      lead.lead_id ?? '',\n  received_at:  lead.received_at ?? '',\n  processed_at: new Date().toISOString(),\n  score:            lead.score,\n  classificacao:    lead.classificacao,\n  justificativa:    parsed.justificativa,\n  acao_recomendada: parsed.acao_recomendada,\n  mensagem_whatsapp: parsed.mensagem_whatsapp,\n  lead: {\n    nome:            lead.nome,\n    regiao:          lead.regiao,\n    tipo_imovel:     lead.tipo_imovel,\n    preco_pedido:    lead.preco_pedido,\n    preco_mercado:   lead.preco_mercado,\n    dias_no_ar:      lead.dias_no_ar,\n    respondeu_antes: lead.respondeu_antes,\n  },\n  metadata: {\n    scores_detalhados: lead.scores_detalhados,\n    model_used: 'gpt-4o',\n  },\n  status: 'success',\n  error: null,\n}];"
+      },
+      "id": "a1b2c3d4-0006-0006-0006-000000000006",
+      "name": "Parse & Build Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              { "name": "Content-Type", "value": "application/json" }
+            ]
+          }
+        }
+      },
+      "id": "a1b2c3d4-0007-0007-0007-000000000007",
+      "name": "Respond Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1560, 300]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Normalize Lead",     "type": "main", "index": 0 }]]
+    },
+    "Normalize Lead": {
+      "main": [[{ "node": "Calculate Score",    "type": "main", "index": 0 }]]
+    },
+    "Calculate Score": {
+      "main": [[{ "node": "Build AI Prompt",    "type": "main", "index": 0 }]]
+    },
+    "Build AI Prompt": {
+      "main": [[{ "node": "GPT-4o Analysis",    "type": "main", "index": 0 }]]
+    },
+    "GPT-4o Analysis": {
+      "main": [[{ "node": "Parse & Build Output", "type": "main", "index": 0 }]]
+    },
+    "Parse & Build Output": {
+      "main": [[{ "node": "Respond Webhook",    "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
